@@ -42,7 +42,6 @@ public class ArquivoService : IArquivoService
             }
 
             var hash = CalcularMD5(conteudo);
-
             if (await _unitOfWork.Arquivos.ExistePorHashAsync(hash))
             {
                 return new UploadResultDto
@@ -52,7 +51,35 @@ public class ArquivoService : IArquivoService
                 };
             }
 
-            var transacoes = _parsingService.ParsearArquivo(conteudo);
+            var transacoes = new List<TransacaoArquivo>();
+
+            using (var reader = new StreamReader(new MemoryStream(conteudo)))
+            {
+                while (!reader.EndOfStream)
+                {
+                    var linha = await reader.ReadLineAsync();
+
+                    if (string.IsNullOrWhiteSpace(linha)) continue;
+
+                    try
+                    {
+                        var bytesLinha = System.Text.Encoding.UTF8.GetBytes(linha);
+
+                        var resultadoParser = _parsingService.ParsearArquivo(bytesLinha);
+                        transacoes.AddRange(resultadoParser);
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new Exception($"Erro na linha: '{linha}'. Detalhe: {ex.Message}");
+                    }
+                }
+            }
+
+            if (!transacoes.Any())
+            {
+                throw new Exception("O arquivo não contém transações válidas.");
+            }
+
             var caminhoBackup = await _fileStorageService.SaveFileAsync(file.FileName, conteudo);
 
             var arquivo = new Arquivo
@@ -74,7 +101,7 @@ public class ArquivoService : IArquivoService
             return new UploadResultDto
             {
                 Sucesso = true,
-                Mensagem = "Arquivo processado com sucesso",
+                Mensagem = $"Arquivo processado com sucesso. {transacoes.Count} registros importados.",
                 Arquivo = _mapper.Map<ArquivoDto>(arquivo)
             };
         }
